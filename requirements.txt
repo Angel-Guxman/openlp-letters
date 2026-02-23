@@ -1,0 +1,99 @@
+import lyricsgenius
+from lxml import etree as ET
+import re
+import os
+
+# Configura tu token de Genius
+GENIUS_TOKEN = "TU_TOKEN_DE_GENIUS_AQUI"  # Reemplaza con tu token
+
+def fetch_lyrics(artist, title):
+    genius = lyricsgenius.Genius(GENIUS_TOKEN)
+    genius.verbose = False  # Menos output
+    genius.remove_section_headers = False  # Mantiene headers como [Verse 1]
+    song = genius.search_song(title, artist)
+    if song:
+        return song.lyrics
+    else:
+        raise ValueError(f"No se encontraron letras para '{title}' de '{artist}'")
+
+def parse_lyrics_to_verses(lyrics):
+    # Divide por secciones como [Verse 1], [Chorus]
+    sections = re.split(r'\[([^\]]+)\]', lyrics)[1:]  # Ignora antes del primer [ ]
+    verses = []
+    current_name = None
+    verse_counters = {'v': 1, 'c': 1, 'b': 1, 'p': 1}  # v=verse, c=chorus, b=bridge, p=pre-chorus
+    verse_order = []
+
+    for i in range(0, len(sections), 2):
+        header = sections[i].strip().lower()
+        content = sections[i+1].strip().replace('\n', '<br/>')  # Líneas a <br/>
+        
+        # Mapear header a nombre de verso (e.g., "verse 1" -> "v1")
+        if 'verse' in header:
+            name = f"v{verse_counters['v']}"
+            verse_counters['v'] += 1
+        elif 'chorus' in header:
+            name = f"c{verse_counters['c']}"
+            verse_counters['c'] += 1
+        elif 'bridge' in header:
+            name = f"b{verse_counters['b']}"
+            verse_counters['b'] += 1
+        elif 'pre-chorus' in header or 'pre chorus' in header:
+            name = f"p{verse_counters['p']}"
+            verse_counters['p'] += 1
+        else:
+            name = f"v{verse_counters['v']}"  # Default a verse
+            verse_counters['v'] += 1
+        
+        verses.append((name, content))
+        verse_order.append(name)
+    
+    # Si no hay secciones, trata todo como v1
+    if not verses:
+        verses = [("v1", lyrics.strip().replace('\n', '<br/>'))]
+        verse_order = ["v1"]
+    
+    return verses, ' '.join(verse_order)  # verseOrder como string
+
+def generate_openlyrics_xml(artist, title, verses, verse_order):
+    # Crea el XML base
+    song = ET.Element("song", xmlns="http://openlyrics.info/namespace/2009/song", version="0.9")
+    
+    # Properties
+    properties = ET.SubElement(song, "properties")
+    titles = ET.SubElement(properties, "titles")
+    ET.SubElement(titles, "title").text = title
+    authors = ET.SubElement(properties, "authors")
+    ET.SubElement(authors, "author").text = artist
+    ET.SubElement(properties, "verseOrder").text = verse_order
+    
+    # Lyrics
+    lyrics_elem = ET.SubElement(song, "lyrics")
+    for name, content in verses:
+        verse = ET.SubElement(lyrics_elem, "verse", name=name)
+        lines = ET.SubElement(verse, "lines")
+        lines.text = content  # Ya con <br/> embebidos, pero lxml lo maneja como texto
+    
+    # Nota: Para chords, tendrías que parsearlos manualmente si Genius los incluye (raro).
+    
+    return song
+
+def save_xml(xml_root, filename):
+    tree = ET.ElementTree(xml_root)
+    tree.write(filename, encoding="utf-8", xml_declaration=True, pretty_print=True)
+
+# Ejemplo de uso
+if __name__ == "__main__":
+    artist = "Coldplay"  # Reemplaza
+    title = "Yellow"     # Reemplaza
+    try:
+        raw_lyrics = fetch_lyrics(artist, title)
+        verses, verse_order = parse_lyrics_to_verses(raw_lyrics)
+        xml = generate_openlyrics_xml(artist, title, verses, verse_order)
+        
+        # Guarda el XML
+        filename = f"{title.replace(' ', '_')}.xml"
+        save_xml(xml, filename)
+        print(f"XML generado: {filename}. Ahora impórtalo en OpenLP.")
+    except Exception as e:
+        print(f"Error: {e}")
